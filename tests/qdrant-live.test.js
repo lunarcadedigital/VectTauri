@@ -3,11 +3,22 @@ const cfg = vi.hoisted(() => ({ vf: { vector_backend: 'qdrant', qdrant_host: '12
 vi.mock('../../../../../script.js', () => ({ getRequestHeaders: () => ({}) }));
 vi.mock('../../../../extensions.js', () => ({ extension_settings: { vecttauri: cfg.vf } }));
 vi.mock('../../../../utils.js', () => ({ getStringHash: () => 999 }));
+// Host-dependent modules backends/qdrant.js pulls in.
+vi.mock('../core/providers.js', () => ({
+    getModelFromSettings: () => 'm',
+    resolveProviderApiUrl: () => 'http://fake-ollama',
+    resolveOpenAiCompatibleBaseUrl: () => '',
+}));
+vi.mock('../core/api-keys.js', () => ({ getQdrantApiKey: s => s.qdrant_api_key, getOpenAiCompatibleApiKey: () => '' }));
+vi.mock('../core/collection-loader.js', () => ({ registerCollection: () => {} }));
+vi.mock('../core/collection-ids.js', () => ({ buildRegistryKey: id => id }));
+vi.mock('../core/tokenizer-lock.js', () => ({ detectTokenizerMismatch: async () => null, showTokenizerMismatchModal: () => {}, applyTokenizerRevert: () => {}, openCjkTokenizerSetting: () => {} }));
 const realFetch = globalThis.fetch;
 const vec = t => [t.includes('cat') ? 1 : 0.1, t.includes('car') ? 1 : 0.1, 0.1, 0.1];
 vi.stubGlobal('fetch', async (url, init) => String(url).startsWith('http://fake-ollama')
     ? new Response(JSON.stringify({ data: JSON.parse(init.body).input.map((t, index) => ({ index, embedding: vec(t) })) }))
     : realFetch(url, init));
+import { QdrantBackend } from '../backends/qdrant.js';
 import { builtinFetch } from '../utils/builtin-similharity.js';
 import { encodeSparseVector, encodeSparseQuery } from '../core/sparse-vector-encoder.js';
 
@@ -39,7 +50,7 @@ describe.skipIf(!live).each([false, true])('live Qdrant, multitenancy %s', (mult
         expect((await call('/backend/health/qdrant', null, 'GET')).healthy).toBe(true);
         expect((await call('/chunks/list', real(id))).items.map(i => i.hash).sort()).toEqual([11, 12]);
         expect((await call('/chunks/query', { ...real(id), searchText: 'cat', topK: 1 })).results[0].hash).toBe(11);
-        expect((await call('/get-embedding', { text: 'cat', source: 'ollama', model: 'm' })).embedding).toHaveLength(4);
+        expect((await call('/get-embedding', { backend: 'qdrant', text: 'cat', source: 'ollama', model: 'm' })).embedding).toHaveLength(4);
         const hybrid = await call('/chunks/hybrid-query', { ...base, collectionId: real(id).collectionId, searchText: 'car', sparseQueryVector: encodeSparseQuery('car'), topK: 2, filters: multi ? { content_type: id } : {} });
         expect(hybrid.results[0].hash).toBe(12);
         expect((await call('/chunks/collection-metadata', { backend: 'qdrant', collectionId: real(id).collectionId })).payload.cjk_tokenizer_mode).toBe('intl');
@@ -57,6 +68,30 @@ describe.skipIf(!live).each([false, true])('live Qdrant, multitenancy %s', (mult
         expect((await call('/chunks/list', real(id))).total).toBe(0);
         expect((await call('/chunks/list', real(other))).total).toBe(2);
         await expect(call('/chunks/insert', { ...real(other), source: 'transformers', items: [item(31, 'x')] })).rejects.toThrow(/cannot be used/);
+    }, 30000);
+});
+
+describe.skipIf(!live).each([false, true])('live QdrantBackend, multitenancy %s', (multi) => {
+    it('works through the methods the extension calls', async () => {
+        const s = { ...cfg.vf, qdrant_multitenancy: multi };
+        cfg.vf.qdrant_multitenancy = multi;
+        const id = `vf_lorebook_backend_${multi}`;
+        const backend = new QdrantBackend();
+        await backend.initialize(s);
+        expect(await backend.healthCheck()).toBe(true);
+        await backend.insertVectorItems(id, [{ hash: 41, text: 'a cat naps', index: 0 }, { hash: 42, text: 'a car stops', index: 1 }], s);
+        expect((await backend.getSavedHashes(id, s)).sort()).toEqual([41, 42]);
+        const vector = await backend.embedQuery('cat', s);
+        expect((await backend.queryCollection(id, 'cat', 1, s, vector)).hashes).toEqual([41]);
+        expect((await backend.hybridQuery(id, 'car', 2, s, {}, {}, vector)).hashes).toContain(42);
+        expect((await backend.hybridQueryWithRerank(id, 'car', 2, s, {}, {}, {}, vector)).hashes).toContain(42);
+        expect((await backend.getChunk(id, 41, s)).text).toContain('a cat naps');
+        await backend.updateChunkMetadata(id, 41, { importance: 3 }, s);
+        expect((await backend.getStats(id, s)).chunkCount).toBe(2);
+        await backend.deleteVectorItems(id, [42], s);
+        expect((await backend.listChunks(id, s)).total).toBe(1);
+        await backend.purgeVectorIndex(id, s);
+        expect(await backend.getSavedHashes(id, s)).toEqual([]);
     }, 30000);
 });
 

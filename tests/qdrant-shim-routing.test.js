@@ -18,6 +18,19 @@ describe('Qdrant routes in the built-in shim', () => {
         }
     });
 
+    it('leaves the Standard backend embedding route alone while Qdrant is selected', async () => {
+        cfg.vf.vector_backend = 'qdrant';
+        const r = await post('/get-embedding', { text: 'x', source: 'transformers' });
+        expect(r.status).toBe(501);
+        delete cfg.vf.vector_backend;
+    });
+
+    it('does not answer key-status', () => {
+        // An ok answer makes the key migration delete the key from settings,
+        // the only place the app can read it from.
+        expect(isBuiltinRoute(H + '/qdrant/key-status')).toBe(false);
+    });
+
     it('sends the Cloud URL and the saved API key to Qdrant', async () => {
         const fetchMock = vi.fn(async () => new Response('{"result":{"collections":[]}}'));
         vi.stubGlobal('fetch', fetchMock);

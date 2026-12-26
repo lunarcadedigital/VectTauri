@@ -169,12 +169,12 @@ async function ensureCollection(name, size) {
 }
 
 /** Every point matching the filter; none when the collection does not exist. */
-async function scroll(name, filter, { withVector = false } = {}) {
+async function scroll(name, filter, { withVector = false, payload = true } = {}) {
     const points = [];
     let offset;
     do {
         const data = await qdrant('POST', `${collectionPath(name)}/points/scroll`, {
-            filter, limit: 256, with_payload: true, with_vector: withVector, offset,
+            filter, limit: 256, with_payload: payload, with_vector: withVector, offset,
         }, { missingOk: true });
         points.push(...(data?.result?.points ?? []));
         offset = data?.result?.next_page_offset;
@@ -502,7 +502,7 @@ export async function listQdrantCollections() {
     }
     if (names.includes(SHARED_COLLECTION)) {
         const tenants = new Map();
-        for (const p of await scroll(SHARED_COLLECTION, buildFilter(null))) {
+        for (const p of await scroll(SHARED_COLLECTION, buildFilter(null), { payload: [TENANT, 'embeddingSource', 'embeddingModel'] })) {
             const id = p.payload[TENANT];
             if (!id) continue;
             const entry = tenants.get(id) ?? { id, source: p.payload.embeddingSource ?? 'transformers', backend: 'qdrant', chunkCount: 0, model: p.payload.embeddingModel ?? '' };
@@ -542,7 +542,6 @@ export function isQdrantOnlyRoute(path) {
 /** True when the request is for Qdrant rather than the built-in store. */
 export function isQdrantRequest(path, body) {
     if (isQdrantOnlyRoute(path)) return true;
-    if (path === `${PREFIX}/get-embedding`) return settings().vector_backend === 'qdrant';
     const chunk = CHUNK_RE.exec(path.slice(PREFIX.length));
     if (chunk?.[3]) return new URLSearchParams(chunk[3]).get('backend') === 'qdrant';
     return body?.backend === 'qdrant';

@@ -500,6 +500,7 @@ export async function checkQdrantDimensionMatch(settings) {
             method: 'POST',
             headers: getRequestHeaders(),
             body: JSON.stringify({
+                backend: 'qdrant',
                 text: 'test',
                 source: settings.embedding_provider || 'transformers',
                 model: getModelFromSettings(settings),

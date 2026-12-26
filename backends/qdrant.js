@@ -814,7 +814,8 @@ export class QdrantBackend extends VectorBackend {
      * @returns {Promise<number[]>}
      */
     async embedQuery(searchText, settings) {
-        return fetchQueryEmbedding(searchText, settings, getPluginProviderParams(settings));
+        // `backend` keeps this off the Standard backend's embedding route, which shares the path.
+        return fetchQueryEmbedding(searchText, settings, { backend: BACKEND_TYPE, ...getPluginProviderParams(settings) });
     }
 
     /**
