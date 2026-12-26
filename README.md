@@ -95,7 +95,7 @@ Long chats are forgotten for two different reasons: an important fact is never f
 
 ## ⚠️ Known limitations
 
-- **Qdrant** needs routes the built-in Similharity layer does not provide. Use the default **Standard (Vectra)** backend.
+- **Qdrant** (local, LAN or Cloud) works only with the **Custom**, **Electron Hub**, **Ollama** or **vLLM** embedding providers, because VectTauri has to compute the vectors itself. Use **Standard (Vectra)** for Transformers or OpenRouter. TauriTavern asks you to allow each server address once. The Qdrant API key is stored in the extension settings. Server-side EventBase re-ranking is not available; re-ranking runs on the device.
 - **Query scores:** TauriTavern's vector API returns result *order* and applies the threshold, but not the similarity score itself. VectTauri ranks correctly, but the score values it shows are rank-derived, not true cosine similarity. (It will use real scores automatically if TauriTavern starts returning them.)
 - **Re-embedding a chunk's text** is not supported for Custom / Electron Hub embedding sources in the built-in layer; delete and re-insert the chunk instead.
 - Pins and Story State notes are stored in the extension settings, so they do not travel with an exported collection or chat.

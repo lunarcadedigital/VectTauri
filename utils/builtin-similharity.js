@@ -14,6 +14,7 @@
  */
 
 import { getRequestHeaders } from '../../../../../script.js';
+import { extension_settings } from '../../../../extensions.js';
 import { log } from '../core/log.js';
 import { applyKeywordBoosts, getOverfetchAmount } from '../core/keyword-boost.js';
 import {
@@ -27,6 +28,7 @@ import {
     globalDeleteJson,
     globalListKeys,
 } from './builtin-store.js';
+import { isQdrantOnlyRoute, isQdrantRequest, listQdrantCollections, qdrantRoute } from './qdrant-rest.js';
 
 export const BUILTIN_PLUGIN_VERSION = '1.0.0-builtin';
 
@@ -561,7 +563,19 @@ async function handleCollections() {
                 modelCount: reg?.model ? 1 : 0,
             });
         }
-        return ok({ success: true, count: collections.length, collections });
+
+        // With Qdrant in use, its collections are listed too. `qdrantScanned` tells
+        // discovery whether a Qdrant entry missing from this list is really gone.
+        let qdrantScanned = false;
+        if (extension_settings?.vecttauri?.vector_backend === 'qdrant') {
+            try {
+                collections.push(...await listQdrantCollections());
+                qdrantScanned = true;
+            } catch (e) {
+                log.warn(`[builtin] Qdrant collections not listed: ${e.message}`);
+            }
+        }
+        return ok({ success: true, count: collections.length, collections, qdrantScanned });
     } catch (e) {
         return fail(500, e.message);
     }
@@ -746,6 +760,7 @@ export function isBuiltinRoute(path) {
     if (path === '/api/plugins/similharity/health') return true;
     if (path === '/api/plugins/similharity/collections') return true;
     if (CHUNK_ROUTE_RE.test(path)) return true;
+    if (path.startsWith('/api/plugins/similharity/') && isQdrantOnlyRoute(path)) return true;
     return POST_ROUTES.some(r => r.match(path));
 }
 
@@ -770,37 +785,33 @@ export async function builtinFetch(path, init) {
         return handleCollections();
     }
 
+    let parsed = {};
+    if (init?.body) {
+        try {
+            parsed = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
+        } catch {
+            return fail(400, 'invalid JSON body');
+        }
+    }
+    if (isQdrantRequest(path, parsed)) {
+        const { status, body: result } = await qdrantRoute(path, String(init?.method || 'GET').toUpperCase(), parsed);
+        return shimResponse(status, result);
+    }
+
     const chunkRoute = CHUNK_ROUTE_RE.exec(path);
     if (chunkRoute) {
         const [, hash, suffix, query] = chunkRoute;
         const method = String(init?.method || 'GET').toUpperCase();
         if (!suffix && method === 'GET') return handleGetChunk(hash, query);
 
-        let patchBody = {};
-        if (init?.body) {
-            try {
-                patchBody = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
-            } catch {
-                return fail(400, 'invalid JSON body');
-            }
-        }
-        if (suffix === '/metadata' && method === 'PATCH') return handlePatchMetadata(hash, patchBody);
-        if (suffix === '/text' && method === 'PATCH') return handlePatchText(hash, patchBody);
+        if (suffix === '/metadata' && method === 'PATCH') return handlePatchMetadata(hash, parsed);
+        if (suffix === '/text' && method === 'PATCH') return handlePatchText(hash, parsed);
         return fail(405, `builtin shim: ${method} not supported for ${path}`);
-    }
-
-    let body = {};
-    if (init?.body) {
-        try {
-            body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
-        } catch {
-            return fail(400, 'invalid JSON body');
-        }
     }
 
     for (const route of POST_ROUTES) {
         if (route.match(path)) {
-            return route.handler(body);
+            return route.handler(parsed);
         }
     }
 

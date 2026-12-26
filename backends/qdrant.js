@@ -120,14 +120,7 @@ export class QdrantBackend extends VectorBackend {
         let config;
 
         if (settings.qdrant_use_cloud) {
-            // Cloud mode: use URL. The API key is resolved server-side by the
-            // Similharity plugin from ST's secret_state slot 'api_key_qdrant'
-            // (post-2026-05-26 migration). Client sends apiKey:null and the
-            // plugin's /backend/init/qdrant handler reads the real key via
-            // readSecret() before passing config to qdrantBackend.initialize.
-            // For pre-migration users still on plaintext, getQdrantApiKey()
-            // returns the transition-fallback value — keep checking it so
-            // that flow doesn't break during the upgrade window.
+            // Cloud mode: URL plus the API key from VectTauri's settings.
             const legacyPlaintext = getQdrantApiKey(settings);
             config = {
                 url: settings.qdrant_url || null,
@@ -136,7 +129,7 @@ export class QdrantBackend extends VectorBackend {
                 host: null,
                 port: null,
             };
-            log.lifecycle('VectTauri: Initializing Qdrant Cloud:', config.url, legacyPlaintext ? '(using legacy plaintext key — will migrate)' : '(plugin resolves key from secret_state)');
+            log.lifecycle('VectTauri: Initializing Qdrant Cloud:', config.url, legacyPlaintext ? '(with API key)' : '(no API key set)');
         } else {
             // Local mode: use host and port
             config = {

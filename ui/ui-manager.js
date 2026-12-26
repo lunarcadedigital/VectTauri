@@ -17,7 +17,6 @@ import {
     getOpenRouterApiKey,
     getCustomApiKey,
     getQdrantApiKey,
-    fetchQdrantApiKeyPresence,
 } from '../core/api-keys.js';
 import { getWebLlmProvider as getSharedWebLlmProvider } from '../providers/webllm.js';
 import { testEmbeddingConnection, testLlmConnection } from '../core/connection-test.js';
@@ -3679,51 +3678,23 @@ function bindSettingsEvents(settings, callbacks) {
             saveSettingsDebounced();
         });
 
-    // Qdrant API key — stored in ST's secret_state under custom slot
-    // 'api_key_qdrant' (post-2026-05-26 migration). Client-side
-    // secret_state filters non-enum slots, so the masked placeholder
-    // comes from the plugin's /qdrant/key-status endpoint asynchronously.
-    // Pre-migration users still on plaintext see their value masked from
-    // settings.qdrant_api_key during the transition window.
-    const updateQdrantKeyDisplay = async () => {
-        const legacyPlaintext = getQdrantApiKey(settings);
-        if (legacyPlaintext) {
-            const masked = legacyPlaintext.length > 4
-                ? '*'.repeat(Math.min(legacyPlaintext.length - 4, 8)) + legacyPlaintext.slice(-4)
-                : '*'.repeat(legacyPlaintext.length);
-            $('#VectTauri_qdrant_api_key').attr('placeholder', `Key saved: ${masked} (legacy plaintext, will migrate on next reload)`);
-            return;
-        }
-        // No plaintext — check server-side presence via plugin endpoint.
-        try {
-            const presence = await fetchQdrantApiKeyPresence();
-            if (presence.set) {
-                $('#VectTauri_qdrant_api_key').attr('placeholder', `Key saved: ${presence.masked}`);
-            } else {
-                $('#VectTauri_qdrant_api_key').attr('placeholder', 'Your Qdrant Cloud API key');
-            }
-        } catch (err) {
-            $('#VectTauri_qdrant_api_key').attr('placeholder', 'Your Qdrant Cloud API key (presence check unavailable)');
-        }
+    // Qdrant API key. It is kept in VectTauri's settings: the app calls Qdrant
+    // itself, and a secret_state slot cannot be read back from the WebView.
+    const updateQdrantKeyDisplay = () => {
+        const key = getQdrantApiKey(settings);
+        const masked = '*'.repeat(8) + (key.length > 4 ? key.slice(-4) : '');
+        $('#VectTauri_qdrant_api_key').attr('placeholder', key ? `Key saved: ${masked}` : 'Your Qdrant Cloud API key');
     };
     updateQdrantKeyDisplay();
-    $('#VectTauri_qdrant_api_key').on('change', async function() {
+    $('#VectTauri_qdrant_api_key').on('change', function() {
         const value = String($(this).val()).trim();
-        if (value) {
-            try {
-                await writeSecret('api_key_qdrant', value);
-                // secret_state.api_key_qdrant won't appear (enum filter), so
-                // skip readSecretState — the plugin endpoint is the source of
-                // truth for presence now.
-                toastr.success('Qdrant API key saved to secret_state');
-            } catch (err) {
-                log.error('[VectTauri] writeSecret(api_key_qdrant) failed:', err);
-                toastr.error('Failed to save Qdrant key — see console');
-                return;
-            }
-            $(this).val('');
-            updateQdrantKeyDisplay();
-        }
+        if (!value) return;
+        settings.qdrant_api_key = value;
+        Object.assign(extension_settings.vecttauri, settings);
+        saveSettingsDebounced();
+        $(this).val('');
+        updateQdrantKeyDisplay();
+        toastr.success('Qdrant API key saved');
     });
 
     // Qdrant multitenancy toggle
