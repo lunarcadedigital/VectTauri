@@ -22,6 +22,7 @@
  * ============================================================================
  */
 
+import { userFetch } from '../utils/user-fetch.js';
 import { log } from './log.js';
 
 /** Electron Hub's fixed API root (their docs: https://api.electronhub.ai/v1). */
@@ -122,7 +123,7 @@ export async function listOpenAiCompatibleEmbeddingModels(baseUrl, apiKey) {
 
     const fetchList = async (url) => {
         try {
-            const resp = await fetch(url, { method: 'GET', headers });
+            const resp = await userFetch(url, { method: 'GET', headers });
             if (!resp.ok) return null;
             const data = await resp.json();
             return Array.isArray(data) ? data
@@ -187,7 +188,7 @@ export async function createOpenAiCompatibleEmbeddings(texts, settings, { signal
 
         const batch = texts.slice(i, i + EMBEDDING_BATCH_SIZE);
 
-        const response = await fetch(endpoint, {
+        const response = await userFetch(endpoint, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
